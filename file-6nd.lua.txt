@@ -1,40 +1,35 @@
--- VENICE · Austerity · TP FORZADO (anclaje) + NOCLIP AGRESIVO + DIAGNÓSTICO
--- Android: Delta / Arceus X · Attach -> Execute
-
+-- VENICE · Austerity · ESP LEJANO (marcadores) + TP directo + Noclip
 local P   = game:GetService("Players")
 local RS  = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
 local PS  = game:GetService("PhysicsService")
 local LP  = P.LocalPlayer
 
-local noclip, alvo, ocupado = false, nil, false
+local noclip, espOn, alvo = false, true, nil
 local G = "VN_NoClip"
+local ESPS = {}
 
 local function hrp() local c = LP.Character return c and c:FindFirstChild("HumanoidRootPart") end
-local function params(x)
-	local r = RaycastParams.new()
-	r.FilterType = Enum.RaycastFilterType.Exclude
-	r.FilterDescendantsInstances = x and { LP.Character, x } or { LP.Character }
-	return r
-end
-local function chao(pos)
-	local hit = workspace:Raycast(pos + Vector3.new(0, 20, 0), Vector3.new(0, -250, 0), params())
-	return hit and hit.Position + Vector3.new(0, 3.2, 0) or pos
-end
 
---======================== NOCLIP AGRESIVO ====================
-local grupoOK = pcall(function() PS:RegisterCollisionGroup(G) end)
+-- más radio de streaming = más lejos se carga el mapa
 pcall(function()
-	for _, g in ipairs(PS:GetCollisionGroups()) do
+	if workspace.StreamingEnabled then
+		workspace.StreamingTargetRadius = math.max(workspace.StreamingTargetRadius, 2048)
+		workspace.StreamingMinRadius = math.max(workspace.StreamingMinRadius, 1024)
+	end
+end)
+
+--========================== NOCLIP ===========================
+pcall(function() PS:RegisterCollisionGroup(G) end)
+pcall(function()
+	local l = PS.GetRegisteredCollisionGroups and PS:GetRegisteredCollisionGroups() or PS:GetCollisionGroups()
+	for _, g in ipairs(l) do
 		local n = type(g) == "string" and g or g.Name
 		if n ~= G then pcall(function() PS:CollisionGroupSetCollidable(G, n, false) end) end
 	end
 end)
-
-local function martillarNoclip()
+local function martillar()
 	if not noclip or not LP.Character then return end
-	local h = LP.Character:FindFirstChild("HumanoidRootPart")
-	if h then h.CanCollide = false end
 	for _, p in ipairs(LP.Character:GetDescendants()) do
 		if p:IsA("BasePart") then
 			p.CanCollide = false
@@ -42,9 +37,8 @@ local function martillarNoclip()
 		end
 	end
 end
-RS.Stepped:Connect(martillarNoclip)
-RS.PreSimulation:Connect(martillarNoclip)
-
+RS.Stepped:Connect(martillar)
+RS.PreSimulation:Connect(martillar)
 local function setNoclip(v)
 	noclip = v
 	if not v and LP.Character then
@@ -52,101 +46,125 @@ local function setNoclip(v)
 			if p:IsA("BasePart") then p.CanCollide = true end
 		end
 	end
-	martillarNoclip()
+	martillar()
 end
 
---==================== TELEPORT POR ANCLAJE ===================
-local function tpForzado(dest)
-	local h = hrp() if not h or ocupado then return end
-	ocupado = true
+--========================= TELEPORT ==========================
+local function tpDirecto(plr)
+	local h = hrp() if not h or not plr then return end
 	local eraN = noclip
 	if not eraN then setNoclip(true) end
-
 	local hum = LP.Character:FindFirstChildOfClass("Humanoid")
 	if hum and hum.Sit then hum.Sit = false task.wait(0.1) end
-	if h.Anchored then h.Anchored = false end
-
-	-- pieza ancla local + weld: gana la pelea contra el servidor
-	local ancora = Instance.new("Part")
-	ancora.Name = "VN_Anchor"
-	ancora.Anchored = true
-	ancora.CanCollide = false
-	ancora.CanQuery = false
-	ancora.CanTouch = false
-	ancora.Transparency = 1
-	ancora.Size = Vector3.new(2, 2, 2)
-	ancora.CFrame = CFrame.new(dest)
-	ancora.Parent = workspace
-
-	local weld = Instance.new("WeldConstraint")
-	weld.Part0 = ancora
-	weld.Part1 = h
-	weld.Parent = ancora
-
-	-- reafirmar 2 segundos: si el servidor escribe, el weld lo revierte
-	for i = 1, 120 do
-		if not h.Parent then break end
-		ancora.CFrame = CFrame.new(dest)
-		h.AssemblyLinearVelocity = Vector3.zero
-		RS.Heartbeat:Wait()
-	end
-
-	local queda = h.Position
-	weld:Destroy()
-	ancora:Destroy()
-
-	local final = chao(queda)
-	for i = 1, 25 do
-		if not hrp() then break end
+	for _ = 1, 20 do
 		local hh = hrp()
-		hh.CFrame = CFrame.new(final)
+		local t = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+		if not hh or not t then break end
+		hh.CFrame = CFrame.new(t.Position + Vector3.new(0, 3, 0) + t.CFrame.LookVector * 3)
 		hh.AssemblyLinearVelocity = Vector3.zero
 		RS.Heartbeat:Wait()
 	end
-
 	if not eraN then setNoclip(false) end
-	ocupado = false
 end
 
-local function tpJugador(plr)
-	if not plr then return end
-	local t = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-	if not t then return end
-	tpForzado(t.Position + Vector3.new(0, 3, 0))
+--======================= ESP LEJANO ==========================
+local function fmt(d)
+	if d >= 1000 then return string.format("%.2f km", d / 1000) end
+	return string.format("%.0f m", d)
 end
 
---========================== DIAGNÓSTICO =======================
-local function diagnostico(lbl)
-	local h = hrp()
-	local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-	local linhas = {}
-	table.insert(linhas, "Streaming: " .. tostring(workspace.StreamingEnabled))
-	table.insert(linhas, "Ping: " .. tostring(LP:GetNetworkPing()))
-	table.insert(linhas, "HRP: " .. (h and "OK" or "AUSENTE"))
-	if h then
-		table.insert(linhas, "Anchored: " .. tostring(h.Anchored))
-		table.insert(linhas, "CanCollide: " .. tostring(h.CanCollide))
-		table.insert(linhas, "Grupo: " .. tostring(h.CollisionGroup))
+local function remESP(plr)
+	local o = ESPS[plr] if not o then return end
+	if o.hl then o.hl:Destroy() end
+	o.b:Destroy()
+	o.marcador:Destroy()
+	ESPS[plr] = nil
+end
+local function limparESP()
+	for plr in pairs(ESPS) do remESP(plr) end
+end
+
+local function addESP(plr)
+	if plr == LP or ESPS[plr] then return end
+	local marcador = Instance.new("Part")
+	marcador.Name = "VN_Marca"
+	marcador.Anchored = true
+	marcador.CanCollide = false
+	marcador.CanQuery = false
+	marcador.CanTouch = false
+	marcador.Transparency = 1
+	marcador.Size = Vector3.new(1, 1, 1)
+	marcador.Parent = workspace
+
+	local b = Instance.new("BillboardGui")
+	b.Adornee = marcador
+	b.Size = UDim2.fromOffset(260, 56)
+	b.MaxDistance = 1e7          -- sin límite de distancia
+	b.AlwaysOnTop = true
+	b.LightInfluence = 0
+	b.Parent = marcador
+
+	local nome = Instance.new("TextLabel")
+	nome.Size = UDim2.new(1, 0, 0, 30)
+	nome.BackgroundTransparency = 1
+	nome.Font = Enum.Font.GothamBold
+	nome.TextScaled = true
+	nome.TextColor3 = Color3.fromRGB(255, 80, 80)
+	nome.TextStrokeTransparency = 0.2
+	nome.Text = plr.Name
+	nome.Parent = b
+
+	local dist = Instance.new("TextLabel")
+	dist.Size = UDim2.new(1, 0, 0, 22)
+	dist.Position = UDim2.new(0, 0, 0, 28)
+	dist.BackgroundTransparency = 1
+	dist.Font = Enum.Font.GothamBlack
+	dist.TextScaled = true
+	dist.TextColor3 = Color3.new(1, 1, 1)
+	dist.TextStrokeTransparency = 0.2
+	dist.Text = "sin posición"
+	dist.Parent = b
+
+	ESPS[plr] = { marcador = marcador, b = b, dist = dist }
+end
+
+RS.RenderStepped:Connect(function()
+	if not espOn then return end
+	local meu = hrp()
+	for plr, o in pairs(ESPS) do
+		local c = plr.Character
+		local h = c and c:FindFirstChild("HumanoidRootPart")
+		if h then
+			o.last = h.Position
+			o.marcador.Position = h.Position
+			if not o.hl or o.hl.Parent ~= c then
+				if o.hl then o.hl:Destroy() end
+				local hl = Instance.new("Highlight")
+				hl.Adornee = c
+				hl.FillColor = Color3.fromRGB(255, 60, 60)
+				hl.FillTransparency = 0.55
+				hl.OutlineColor = Color3.new(1, 1, 1)
+				hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+				hl.Parent = c
+				o.hl = hl
+			end
+			o.dist.Text = meu and fmt((h.Position - meu.Position).Magnitude) or "--"
+			o.dist.TextColor3 = Color3.new(1, 1, 1)
+		else
+			-- el modelo no está cargado: se queda en la última posición vista
+			if o.hl then o.hl:Destroy() o.hl = nil end
+			if o.last then
+				o.marcador.Position = o.last
+				o.dist.Text = meu and (fmt((o.last - meu.Position).Magnitude) .. " · lejos") or "lejos"
+			else
+				o.dist.Text = "sin posición"
+			end
+			o.dist.TextColor3 = Color3.fromRGB(255, 200, 80)
+		end
 	end
-	table.insert(linhas, "Grupo registrado: " .. tostring(grupoOK))
-	table.insert(linhas, "Sit: " .. tostring(hum and hum.Sit))
-	table.insert(linhas, "Partes: " .. tostring(LP.Character and #LP.Character:GetDescendants() or 0))
+end)
 
-	if h then
-		local antes = h.Position
-		h.CFrame = CFrame.new(antes + Vector3.new(0, 60, 0))
-		task.wait(1.2)
-		local depois = hrp()
-		local dif = depois and (depois.Position - (antes + Vector3.new(0, 60, 0))).Magnitude or -1
-		table.insert(linhas, string.format("Retorno servidor: %.1f", dif))
-		table.insert(linhas, dif < 12 and ">>> TP directo SIRVE" or ">>> servidor DEVUELVE")
-		if depois then depois.CFrame = CFrame.new(antes) end
-	end
-	lbl.Text = table.concat(linhas, "\n")
-	print(table.concat(linhas, " | "))
-end
-
---============================= UI =============================
+--============================= UI ============================
 if game.CoreGui:FindFirstChild("VN_TP") then game.CoreGui.VN_TP:Destroy() end
 local gui = Instance.new("ScreenGui")
 gui.Name = "VN_TP" gui.ResetOnSpawn = false gui.IgnoreGuiInset = true gui.DisplayOrder = 999
@@ -157,13 +175,13 @@ local abrir = Instance.new("TextButton")
 abrir.Size = UDim2.fromOffset(62, 62)
 abrir.Position = UDim2.new(1, -78, 1, -170)
 abrir.BackgroundColor3 = Color3.fromRGB(0, 120, 190)
-abrir.Text = "TP" abrir.Font = Enum.Font.GothamBlack abrir.TextSize = 20
+abrir.Text = "ESP" abrir.Font = Enum.Font.GothamBlack abrir.TextSize = 18
 abrir.TextColor3 = Color3.new(1, 1, 1) abrir.Parent = gui
 Instance.new("UICorner", abrir).CornerRadius = UDim.new(1, 0)
 
 local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(300, 440)
-main.Position = UDim2.new(0, 12, 0.5, -220)
+main.Size = UDim2.fromOffset(290, 420)
+main.Position = UDim2.new(0, 12, 0.5, -210)
 main.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
 main.BorderSizePixel = 0 main.Visible = false main.Parent = gui
 Instance.new("UICorner", main).CornerRadius = UDim.new(0, 12)
@@ -177,7 +195,7 @@ local tit = Instance.new("TextLabel")
 tit.Size = UDim2.new(1, -50, 1, 0) tit.Position = UDim2.fromOffset(12, 0)
 tit.BackgroundTransparency = 1 tit.Font = Enum.Font.GothamBlack tit.TextSize = 12
 tit.TextXAlignment = Enum.TextXAlignment.Left tit.TextColor3 = Color3.fromRGB(0, 170, 255)
-tit.Text = "TP FORZADO" tit.Parent = head
+tit.Text = "ESP LEJANO · TP · NOCLIP" tit.Parent = head
 local fechar = Instance.new("TextButton")
 fechar.Size = UDim2.fromOffset(32, 32) fechar.Position = UDim2.new(1, -38, 0, 5)
 fechar.BackgroundColor3 = Color3.fromRGB(42, 42, 50) fechar.Text = "X"
@@ -214,40 +232,42 @@ local function botao(txt, cor, alt, cb)
 	b.Font = Enum.Font.GothamBold b.TextSize = 12 b.TextColor3 = Color3.new(1, 1, 1)
 	b.Text = txt b.TextWrapped = true b.Parent = scroll
 	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
-	b.MouseButton1Click:Connect(cb)
+	b.MouseButton1Click:Connect(function() pcall(cb, b) end)
 	return b
 end
 
-local btnN = botao("NOCLIP  [OFF]", Color3.fromRGB(32, 32, 40), 46, function()
-	setNoclip(not noclip)
-	btnN.Text = "NOCLIP  " .. (noclip and "[ON]" or "[OFF]")
-	btnN.BackgroundColor3 = noclip and Color3.fromRGB(0, 120, 190) or Color3.fromRGB(32, 32, 40)
+local btnE = botao("ESP  [ON]", Color3.fromRGB(0, 120, 190), 46, function(b)
+	espOn = not espOn
+	b.Text = "ESP  " .. (espOn and "[ON]" or "[OFF]")
+	b.BackgroundColor3 = espOn and Color3.fromRGB(0, 120, 190) or Color3.fromRGB(32, 32, 40)
+	if espOn then
+		for _, p in ipairs(P:GetPlayers()) do addESP(p) end
+	else
+		limparESP()
+	end
 end)
 
-local diagLbl = Instance.new("TextLabel")
-diagLbl.Size = UDim2.new(1, -8, 0, 170)
-diagLbl.BackgroundColor3 = Color3.fromRGB(12, 12, 15)
-diagLbl.Font = Enum.Font.Code
-diagLbl.TextSize = 11
-diagLbl.TextXAlignment = Enum.TextXAlignment.Left
-diagLbl.TextYAlignment = Enum.TextYAlignment.Top
-diagLbl.TextColor3 = Color3.fromRGB(160, 220, 255)
-diagLbl.Text = "  pulsa DIAGNÓSTICO"
-diagLbl.Parent = scroll
-Instance.new("UICorner", diagLbl).CornerRadius = UDim.new(0, 8)
+botao("NOCLIP  [OFF]", Color3.fromRGB(32, 32, 40), 46, function(b)
+	setNoclip(not noclip)
+	b.Text = "NOCLIP  " .. (noclip and "[ON]" or "[OFF]")
+	b.BackgroundColor3 = noclip and Color3.fromRGB(0, 120, 190) or Color3.fromRGB(32, 32, 40)
+end)
 
-botao("DIAGNÓSTICO", Color3.fromRGB(45, 45, 55), 40, function() diagnostico(diagLbl) end)
+botao("TP AL MARCADO", Color3.fromRGB(0, 120, 190), 46, function()
+	if alvo then tpDirecto(alvo) end
+end)
 
--- lista de jugadores
 local linhas = {}
 local function montar()
 	for _, b in pairs(linhas) do b:Destroy() end
 	table.clear(linhas)
 	for _, p in ipairs(P:GetPlayers()) do
 		if p ~= LP then
-			local b = botao("  " .. p.Name, Color3.fromRGB(34, 34, 42), 42, function()
+			local b = botao("  " .. p.Name, Color3.fromRGB(34, 34, 42), 42, function(btn)
 				alvo = p
-				tpJugador(p)
+				for _, o in pairs(linhas) do o.BackgroundColor3 = Color3.fromRGB(34, 34, 42) end
+				btn.BackgroundColor3 = Color3.fromRGB(0, 110, 170)
+				tpDirecto(p)
 			end)
 			b.TextXAlignment = Enum.TextXAlignment.Left
 			b.Font = Enum.Font.GothamMedium
@@ -258,8 +278,17 @@ end
 
 botao("REFRESCAR LISTA", Color3.fromRGB(45, 45, 55), 40, montar)
 
-P.PlayerAdded:Connect(function() task.wait(1) montar() end)
-P.PlayerRemoving:Connect(function(p) if linhas[p] then linhas[p]:Destroy() linhas[p] = nil end end)
+P.PlayerAdded:Connect(function(p)
+	task.wait(1)
+	montar()
+	if espOn then addESP(p) end
+end)
+P.PlayerRemoving:Connect(function(p)
+	if linhas[p] then linhas[p]:Destroy() linhas[p] = nil end
+	remESP(p)
+	if alvo == p then alvo = nil end
+end)
 LP.CharacterAdded:Connect(function() task.wait(1.5) if noclip then setNoclip(true) end montar() end)
 
+for _, p in ipairs(P:GetPlayers()) do if p ~= LP then addESP(p) end end
 montar()
