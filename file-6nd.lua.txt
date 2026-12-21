@@ -1,0 +1,384 @@
+-- VENICE · Austerity · TELEPORT RÁPIDO + NOCLIP + ESP DEL MARCADO
+-- Android: Delta / Arceus X / Hydrogen · Attach -> Execute
+
+local P   = game:GetService("Players")
+local RS  = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local PS  = game:GetService("PhysicsService")
+local LP  = P.LocalPlayer
+
+local cfg = { offset = 4 }
+local noclip, moviendo, alvo, tapOn, espTodos = false, false, nil, true, false
+
+local function hrp() local c = LP.Character return c and c:FindFirstChild("HumanoidRootPart") end
+local function hum() local c = LP.Character return c and c:FindFirstChildOfClass("Humanoid") end
+local function params(x)
+	local r = RaycastParams.new()
+	r.FilterType = Enum.RaycastFilterType.Exclude
+	r.FilterDescendantsInstances = x and { LP.Character, x } or { LP.Character }
+	return r
+end
+
+--================= NOCLIP (collision group) =================
+local G = "VN_NoClip"
+pcall(function() PS:RegisterCollisionGroup(G) end)
+pcall(function()
+	for _, g in ipairs(PS:GetCollisionGroups()) do
+		local n = type(g) == "string" and g or g.Name
+		if n ~= G then pcall(function() PS:CollisionGroupSetCollidable(G, n, false) end) end
+	end
+end)
+local function setGrupo(g)
+	if not LP.Character then return end
+	for _, p in ipairs(LP.Character:GetDescendants()) do
+		if p:IsA("BasePart") then pcall(function() p.CollisionGroup = g end) end
+	end
+end
+local function setNoclip(v)
+	noclip = v
+	setGrupo(v and G or "Default")
+	if not v and LP.Character then
+		for _, p in ipairs(LP.Character:GetDescendants()) do
+			if p:IsA("BasePart") then p.CanCollide = true end
+		end
+	end
+end
+RS.Stepped:Connect(function()
+	if not noclip or not LP.Character then return end
+	for _, p in ipairs(LP.Character:GetDescendants()) do
+		if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
+	end
+end)
+
+--======================= TELEPORT ===========================
+local function setPos(pos)
+	local h = hrp() if not h then return end
+	local c = h.Parent
+	if c.PrimaryPart then c:PivotTo(CFrame.new(pos)) else h.CFrame = CFrame.new(pos) end
+	for _, p in ipairs(c:GetDescendants()) do
+		if p:IsA("BasePart") then p.AssemblyLinearVelocity = Vector3.zero end
+	end
+end
+local function chao(pos)
+	local hit = workspace:Raycast(pos + Vector3.new(0, 20, 0), Vector3.new(0, -250, 0), params())
+	return hit and hit.Position + Vector3.new(0, 3.2, 0) or pos + Vector3.new(0, 3, 0)
+end
+
+-- getDest es función: así el destino se re-lee si el objetivo se mueve
+local function tp(getDest)
+	local h = hrp() if not h or moviendo then return end
+	moviendo = true
+	local antes = h.Position
+	local eraN = noclip
+	if not eraN then setNoclip(true) end
+	local hm = hum() if hm and hm.Sit then hm.Sit = false task.wait(0.12) end
+
+	local dest = getDest()
+	local dist = (dest - h.Position).Magnitude
+
+	-- streaming: el destino y puntos intermedios, si no caes al vacío
+	if workspace.StreamingEnabled then
+		for i = 1, 3 do
+			pcall(function() LP:RequestStreamAroundAsync(h.Position + (dest - h.Position) * (i / 4)) end)
+		end
+		pcall(function() LP:RequestStreamAroundAsync(dest) end)
+		task.wait(0.12)
+	end
+
+	-- velocidad adaptativa: cerca directo, lejos saltos grandes
+	local passo  = dist < 400 and 0 or (dist < 2000 and 200 or 700)
+	local espera = dist < 400 and 0 or (dist < 2000 and 0.02 or 0.07)
+	local limite = os.clock() + 8
+
+	if passo == 0 then
+		setPos(dest)
+	else
+		while os.clock() < limite do
+			local hh = hrp() if not hh then break end
+			local falta = getDest() - hh.Position
+			if falta.Magnitude <= 6 then break end
+			setPos(hh.Position + falta.Unit * math.min(passo, falta.Magnitude))
+			RS.Heartbeat:Wait()
+			if espera > 0 then task.wait(espera) end
+		end
+	end
+
+	-- esperar suelo cargado
+	local t = os.clock() + 2
+	while os.clock() < t do
+		local hh = hrp()
+		if hh and workspace:Raycast(hh.Position, Vector3.new(0, -120, 0), params()) then break end
+		task.wait(0.08)
+	end
+	if hrp() then setPos(chao(hrp().Position)) end
+
+	task.wait(0.3)
+	if hrp() and hrp().Position.Y < -150 then setPos(antes) end
+	if not eraN then setNoclip(false) end
+	moviendo = false
+end
+
+local function tpJugador(plr)
+	if not plr then return end
+	tp(function()
+		local c = plr.Character
+		local t = c and c:FindFirstChild("HumanoidRootPart")
+		if not t then local m = hrp() return m and m.Position or Vector3.zero end
+		return t.Position + t.CFrame.LookVector * cfg.offset + Vector3.new(0, 3, 0)
+	end)
+end
+
+local function tap(pos)
+	local ray = workspace.CurrentCamera:ViewportPointToRay(pos.X, pos.Y)
+	local hit = workspace:Raycast(ray.Origin, ray.Direction * 6000, params())
+	if hit then tp(function() return chao(hit.Position) end) end
+end
+UIS.TouchTapInWorld:Connect(function(pos, porUI) if tapOn and not porUI then tap(pos) end end)
+UIS.InputBegan:Connect(function(i, gp)
+	if gp or not tapOn then return end
+	if i.UserInputType == Enum.UserInputType.MouseButton1 then tap(Vector2.new(i.Position.X, i.Position.Y)) end
+end)
+
+--============================ ESP ============================
+local ESP = {}
+local function remESP(plr)
+	local o = ESP[plr] if not o then return end
+	o.h:Destroy() o.b:Destroy()
+	ESP[plr] = nil
+end
+local function limparESP()
+	for plr in pairs(ESP) do remESP(plr) end
+end
+local function addESP(plr)
+	if plr == LP or ESP[plr] then return end
+	local c = plr.Character
+	local head = c and (c:FindFirstChild("Head") or c:FindFirstChild("HumanoidRootPart"))
+	if not head then return end
+
+	local h = Instance.new("Highlight")
+	h.Adornee = c
+	h.FillColor = Color3.fromRGB(255, 60, 60)
+	h.FillTransparency = 0.55
+	h.OutlineColor = Color3.new(1, 1, 1)
+	h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	h.Parent = c
+
+	local b = Instance.new("BillboardGui")
+	b.Adornee = head
+	b.Size = UDim2.fromOffset(250, 58)
+	b.StudsOffset = Vector3.new(0, 2.6, 0)
+	b.AlwaysOnTop = true
+	b.Parent = c
+
+	local nome = Instance.new("TextLabel")
+	nome.Size = UDim2.new(1, 0, 0, 30)
+	nome.BackgroundTransparency = 1
+	nome.Font = Enum.Font.GothamBold
+	nome.TextScaled = true
+	nome.TextColor3 = Color3.fromRGB(255, 90, 90)
+	nome.TextStrokeTransparency = 0.25
+	nome.Text = plr.Name
+	nome.Parent = b
+
+	local dist = Instance.new("TextLabel")
+	dist.Size = UDim2.new(1, 0, 0, 20)
+	dist.Position = UDim2.new(0, 0, 0, 28)
+	dist.BackgroundTransparency = 1
+	dist.Font = Enum.Font.GothamBlack
+	dist.TextScaled = true
+	dist.TextColor3 = Color3.new(1, 1, 1)
+	dist.TextStrokeTransparency = 0.25
+	dist.Text = "--"
+	dist.Parent = b
+
+	local fundo = Instance.new("Frame")
+	fundo.Size = UDim2.new(0.7, 0, 0, 5)
+	fundo.Position = UDim2.new(0.15, 0, 1, -2)
+	fundo.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+	fundo.BorderSizePixel = 0
+	fundo.Parent = b
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.new(1, 0, 1, 0)
+	fill.BackgroundColor3 = Color3.fromRGB(70, 220, 90)
+	fill.BorderSizePixel = 0
+	fill.Parent = fundo
+
+	ESP[plr] = { h = h, b = b, dist = dist, fill = fill }
+end
+
+RS.RenderStepped:Connect(function()
+	if not next(ESP) then return end
+	local meu = hrp()
+	for plr, o in pairs(ESP) do
+		local c = plr.Character
+		local head = c and (c:FindFirstChild("Head") or c:FindFirstChild("HumanoidRootPart"))
+		if not c or not c.Parent or not head then
+			remESP(plr)
+		else
+			o.h.Adornee = c
+			o.b.Adornee = head
+			if meu then
+				o.dist.Text = string.format("%.1f m", (head.Position - meu.Position).Magnitude)
+			end
+			local hm = c:FindFirstChildOfClass("Humanoid")
+			if hm then o.fill.Size = UDim2.new(math.clamp(hm.Health / hm.MaxHealth, 0, 1), 0, 1, 0) end
+		end
+	end
+end)
+
+--============================ UI =============================
+if game.CoreGui:FindFirstChild("VN_TP") then game.CoreGui.VN_TP:Destroy() end
+local gui = Instance.new("ScreenGui")
+gui.Name = "VN_TP" gui.ResetOnSpawn = false gui.IgnoreGuiInset = true gui.DisplayOrder = 999
+pcall(function() gui.Parent = game.CoreGui end)
+if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
+
+local abrir = Instance.new("TextButton")
+abrir.Size = UDim2.fromOffset(62, 62)
+abrir.Position = UDim2.new(1, -78, 1, -170)
+abrir.BackgroundColor3 = Color3.fromRGB(0, 120, 190)
+abrir.Text = "TP" abrir.Font = Enum.Font.GothamBlack abrir.TextSize = 20
+abrir.TextColor3 = Color3.new(1, 1, 1) abrir.Parent = gui
+Instance.new("UICorner", abrir).CornerRadius = UDim.new(1, 0)
+
+local main = Instance.new("Frame")
+main.Size = UDim2.fromOffset(290, 420)
+main.Position = UDim2.new(0, 14, 0.5, -210)
+main.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+main.BorderSizePixel = 0 main.Visible = false main.Parent = gui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 12)
+local st = Instance.new("UIStroke", main) st.Color = Color3.fromRGB(0, 170, 255)
+abrir.MouseButton1Click:Connect(function() main.Visible = not main.Visible end)
+
+local head = Instance.new("Frame")
+head.Size = UDim2.new(1, 0, 0, 42) head.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+head.Parent = main
+Instance.new("UICorner", head).CornerRadius = UDim.new(0, 12)
+local tit = Instance.new("TextLabel")
+tit.Size = UDim2.new(1, -50, 1, 0) tit.Position = UDim2.fromOffset(12, 0)
+tit.BackgroundTransparency = 1 tit.Font = Enum.Font.GothamBlack tit.TextSize = 12
+tit.TextXAlignment = Enum.TextXAlignment.Left tit.TextColor3 = Color3.fromRGB(0, 170, 255)
+tit.Text = "TP · NOCLIP · ESP" tit.Parent = head
+
+local fechar = Instance.new("TextButton")
+fechar.Size = UDim2.fromOffset(32, 32) fechar.Position = UDim2.new(1, -38, 0, 5)
+fechar.BackgroundColor3 = Color3.fromRGB(42, 42, 50) fechar.Text = "X"
+fechar.Font = Enum.Font.GothamBold fechar.TextColor3 = Color3.new(1, 1, 1) fechar.Parent = head
+Instance.new("UICorner", fechar).CornerRadius = UDim.new(0, 7)
+fechar.MouseButton1Click:Connect(function() main.Visible = false end)
+
+local arr, it, ip
+head.InputBegan:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+		arr, it, ip = true, i.Position, main.Position
+	end
+end)
+UIS.InputChanged:Connect(function(i)
+	if arr and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+		local d = i.Position - it
+		main.Position = UDim2.new(ip.X.Scale, ip.X.Offset + d.X, ip.Y.Scale, ip.Y.Offset + d.Y)
+	end
+end)
+UIS.InputEnded:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then arr = false end
+end)
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.new(1, -16, 1, -56) scroll.Position = UDim2.fromOffset(8, 48)
+scroll.BackgroundTransparency = 1 scroll.ScrollBarThickness = 5
+scroll.CanvasSize = UDim2.new() scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y scroll.Parent = main
+local lay = Instance.new("UIListLayout", scroll) lay.Padding = UDim.new(0, 6)
+
+local linhas = {}
+local function pintar()
+	for p, b in pairs(linhas) do
+		b.BackgroundColor3 = (p == alvo) and Color3.fromRGB(0, 110, 170) or Color3.fromRGB(34, 34, 42)
+	end
+end
+local function montar()
+	for _, b in pairs(linhas) do b:Destroy() end
+	table.clear(linhas)
+	for _, p in ipairs(P:GetPlayers()) do
+		if p ~= LP then
+			local b = Instance.new("TextButton")
+			b.Size = UDim2.new(1, -8, 0, 42)
+			b.BackgroundColor3 = Color3.fromRGB(34, 34, 42) b.BorderSizePixel = 0
+			b.Font = Enum.Font.GothamMedium b.TextSize = 12 b.TextColor3 = Color3.fromRGB(235, 235, 235)
+			b.TextXAlignment = Enum.TextXAlignment.Left b.Text = "  " .. p.Name
+			b.Parent = scroll
+			Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
+			b.MouseButton1Click:Connect(function()
+				if alvo and alvo ~= p and not espTodos then remESP(alvo) end
+				alvo = p
+				pintar()
+				addESP(p)
+				tpJugador(p)
+			end)
+			linhas[p] = b
+		end
+	end
+	pintar()
+end
+
+-- distancia en la propia lista
+task.spawn(function()
+	while true do
+		task.wait(0.4)
+		local meu = hrp()
+		for p, b in pairs(linhas) do
+			local t = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			b.Text = "  " .. p.Name .. (meu and t and string.format("   ·   %.1f m", (t.Position - meu.Position).Magnitude) or "")
+		end
+	end
+end)
+
+local function botao(txt, cor, alt, cb)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, -8, 0, alt)
+	b.BackgroundColor3 = cor b.BorderSizePixel = 0
+	b.Font = Enum.Font.GothamBold b.TextSize = 13 b.TextColor3 = Color3.new(1, 1, 1)
+	b.Text = txt b.Parent = scroll
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+	b.MouseButton1Click:Connect(cb)
+	return b
+end
+
+local btnN = botao("NOCLIP  [OFF]", Color3.fromRGB(32, 32, 40), 46, function()
+	setNoclip(not noclip)
+	btnN.Text = "NOCLIP  " .. (noclip and "[ON]" or "[OFF]")
+	btnN.BackgroundColor3 = noclip and Color3.fromRGB(0, 120, 190) or Color3.fromRGB(32, 32, 40)
+end)
+local btnE = botao("ESP TODOS  [OFF]", Color3.fromRGB(32, 32, 40), 46, function()
+	espTodos = not espTodos
+	btnE.Text = "ESP TODOS  " .. (espTodos and "[ON]" or "[OFF]")
+	btnE.BackgroundColor3 = espTodos and Color3.fromRGB(0, 120, 190) or Color3.fromRGB(32, 32, 40)
+	if espTodos then
+		for _, p in ipairs(P:GetPlayers()) do addESP(p) end
+	else
+		limparESP()
+		if alvo then addESP(alvo) end
+	end
+end)
+botao("TAP EN MAPA  [ON]", Color3.fromRGB(32, 32, 40), 46, function(b)
+	tapOn = not tapOn
+	b.Text = "TAP EN MAPA  " .. (tapOn and "[ON]" or "[OFF]")
+	b.BackgroundColor3 = tapOn and Color3.fromRGB(0, 120, 190) or Color3.fromRGB(32, 32, 40)
+end)
+botao("REFRESCAR LISTA", Color3.fromRGB(45, 45, 55), 42, montar)
+
+UIS.InputBegan:Connect(function(i, gp)
+	if gp then return end
+	if i.KeyCode == Enum.KeyCode.RightShift then main.Visible = not main.Visible
+	elseif i.KeyCode == Enum.KeyCode.Z and alvo then tpJugador(alvo)
+	elseif i.KeyCode == Enum.KeyCode.X then setNoclip(not noclip) end
+end)
+
+P.PlayerAdded:Connect(function() task.wait(1) montar() end)
+P.PlayerRemoving:Connect(function(p)
+	if linhas[p] then linhas[p]:Destroy() linhas[p] = nil end
+	remESP(p)
+	if alvo == p then alvo = nil end
+end)
+LP.CharacterAdded:Connect(function() task.wait(1.5) if noclip then setNoclip(true) end montar() end)
+
+montar()
